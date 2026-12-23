@@ -1,0 +1,11 @@
+.runtime/
+.monitor/
+.env
+.env.*
+config.json
+state.json
+__pycache__/
+*.py[cod]
+.venv/
+*.log
+.DS_Store
