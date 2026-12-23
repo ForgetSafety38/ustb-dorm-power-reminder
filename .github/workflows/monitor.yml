@@ -1,0 +1,75 @@
+name: 宿舍电量提醒
+
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '运行模式（首次使用请先选 test-wechat，再选 verify）'
+        type: choice
+        required: true
+        default: self-test
+        options:
+          - self-test
+          - test-wechat
+          - query-only
+          - verify
+          - check
+          - reset-state
+  push:
+    paths:
+      - 'monitor.py'
+      - 'test_monitor.py'
+      - '.github/workflows/monitor.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ustb-power-reminder
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    if: >-
+      (github.event_name == 'schedule' && vars.MONITOR_ENABLED == 'true') ||
+      (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch') ||
+      github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      MODE: ${{ github.event_name == 'schedule' && 'check' || inputs.mode || 'self-test' }}
+    steps:
+      - name: 读取代码
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: 准备 Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: 离线自检
+        if: env.MODE == 'self-test'
+        run: python -m unittest -v
+      - name: 恢复上次提醒标记
+        if: env.MODE == 'check'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: .runtime/state.json
+          key: ustb-alert-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ustb-alert-v1-
+      - name: 执行所选操作
+        if: env.MODE != 'self-test'
+        id: reminder
+        env:
+          USTB_AMMETER_NUMBER: ${{ secrets.USTB_AMMETER_NUMBER }}
+          SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
+        run: python monitor.py "$MODE"
+      - name: 保存变更的提醒标记
+        if: ${{ !cancelled() && steps.reminder.outputs.changed == 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: .runtime/state.json
+          key: ustb-alert-v1-${{ github.run_id }}-${{ github.run_attempt }}
